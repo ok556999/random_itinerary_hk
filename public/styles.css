@@ -490,6 +490,67 @@ body {
   cursor: not-allowed;
 }
 
+/* AI Daily Quota Indicator */
+.quota-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-paper);
+  border: 1px solid var(--border-hairline);
+}
+
+.quota-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.quota-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.quota-value {
+  font-family: var(--font-display);
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--accent-primary);
+}
+
+.quota-box.low .quota-value {
+  color: var(--accent-surprise);
+}
+
+.quota-bar {
+  height: 5px;
+  width: 100%;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  overflow: hidden;
+  margin-bottom: 6px;
+}
+
+.quota-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent-primary);
+  transition: width 0.3s ease, background-color 0.3s ease;
+}
+
+.quota-box.low .quota-fill {
+  background: var(--accent-surprise);
+}
+
+.quota-meta {
+  margin: 0;
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+  line-height: 1.4;
+}
+
 /* Result Canvas */
 .result-canvas {
   min-height: 520px;

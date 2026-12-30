@@ -11,6 +11,13 @@ import {
 } from './data/hkData.js';
 
 const STORAGE_KEY = 'hk_random_itinerary_saved_v1';
+const QUOTA_STORAGE_KEY = 'hk_random_itinerary_quota_v1';
+const DAILY_NEURONS_LIMIT = 10000;
+const MODEL_NEURON_COST = {
+  '@cf/openai/gpt-oss-120b': 125,
+  '@cf/qwen/qwen3.8-27b': 50,
+  '@cf/google/gemma-4-26b-a4b-it': 35,
+};
 
 const state = {
   selectedStyles: new Set(['chill', 'arts']),
@@ -41,6 +48,10 @@ const el = {
   surpriseToggle: document.getElementById('surprise-toggle'),
   modelSelect: document.getElementById('model-select'),
   btnGenerate: document.getElementById('btn-generate'),
+  quotaBox: document.getElementById('ai-quota-box'),
+  quotaRemaining: document.getElementById('ai-quota-remaining'),
+  quotaFill: document.getElementById('ai-quota-fill'),
+  quotaMeta: document.getElementById('ai-quota-meta'),
 
   emptyState: document.getElementById('empty-state'),
   loadingState: document.getElementById('loading-state'),
@@ -309,6 +320,10 @@ async function generateItinerary({ reroll = false, rerollIndex = -1 } = {}) {
       });
     }
 
+    if (data.mode === 'cloudflare_ai') {
+      recordAiQuotaUsage(data.modelUsed || payload.model);
+    }
+
     state.currentTrip = data.itinerary;
     state.currentRequestMeta = {
       date: payload.date,
@@ -343,7 +358,11 @@ async function generateItinerary({ reroll = false, rerollIndex = -1 } = {}) {
       el.resultView.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   } catch (err) {
-    el.errorMessage.textContent = err?.message || '暫時無法生成行程，請稍後再試。';
+    const msg = err?.message || '暫時無法生成行程，請稍後再試。';
+    if (/429|limit|quota|neuron/i.test(msg)) {
+      markQuotaExhausted();
+    }
+    el.errorMessage.textContent = msg;
     setCanvasView('error');
   } finally {
     state.isLoading = false;
@@ -577,6 +596,73 @@ function toggleSavedDrawer(open) {
   if (open) renderSavedDrawer();
 }
 
+// AI Daily Quota Tracker (resets daily at 00:00 UTC = 08:00 Hong Kong Time)
+function getUtcDayKey() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function getQuotaState() {
+  const todayUtc = getUtcDayKey();
+  try {
+    const raw = localStorage.getItem(QUOTA_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.utcDay === todayUtc) {
+        return {
+          utcDay: todayUtc,
+          usedNeurons: Math.max(0, Number(parsed.usedNeurons) || 0),
+          usedCalls: Math.max(0, Number(parsed.usedCalls) || 0),
+        };
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { utcDay: todayUtc, usedNeurons: 0, usedCalls: 0 };
+}
+
+function saveQuotaState(quota) {
+  try {
+    localStorage.setItem(QUOTA_STORAGE_KEY, JSON.stringify(quota));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function recordAiQuotaUsage(modelId) {
+  const quota = getQuotaState();
+  const cost = MODEL_NEURON_COST[modelId] || 100;
+  quota.usedNeurons = Math.min(DAILY_NEURONS_LIMIT, quota.usedNeurons + cost);
+  quota.usedCalls += 1;
+  saveQuotaState(quota);
+  updateQuotaUI();
+}
+
+function markQuotaExhausted() {
+  const quota = getQuotaState();
+  quota.usedNeurons = DAILY_NEURONS_LIMIT;
+  saveQuotaState(quota);
+  updateQuotaUI();
+}
+
+function updateQuotaUI() {
+  if (!el.quotaBox || !el.quotaRemaining || !el.quotaFill || !el.quotaMeta) return;
+  const quota = getQuotaState();
+  const selectedModel = el.modelSelect.value || '@cf/openai/gpt-oss-120b';
+  const costPerCall = MODEL_NEURON_COST[selectedModel] || 125;
+  const remainingNeurons = Math.max(0, DAILY_NEURONS_LIMIT - quota.usedNeurons);
+  const remainingCalls = Math.floor(remainingNeurons / costPerCall);
+  const pct = Math.max(0, Math.min(100, Math.round((remainingNeurons / DAILY_NEURONS_LIMIT) * 100)));
+
+  el.quotaRemaining.textContent =
+    remainingCalls > 0 ? `約 ${remainingCalls} 次` : '今日額度已用盡';
+  el.quotaFill.style.width = `${pct}%`;
+  el.quotaBox.classList.toggle('low', pct <= 20);
+
+  const usedPart = quota.usedCalls > 0 ? `本機今日已用 ${quota.usedCalls} 次 · ` : '';
+  el.quotaMeta.textContent = `${usedPart}免費 10,000 Neurons／日推算（香港時間 08:00 重置）`;
+}
+
 // Event Bindings
 function bindEvents() {
   el.randomChips.forEach((chip) => {
@@ -591,6 +677,7 @@ function bindEvents() {
   el.startTime.addEventListener('change', updateDateAndDurationUI);
   el.endTime.addEventListener('change', updateDateAndDurationUI);
   el.randomnessSlider.addEventListener('input', updateRandomnessUI);
+  el.modelSelect.addEventListener('change', updateQuotaUI);
 
   el.form.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -675,4 +762,5 @@ initModels();
 initDateDefaults();
 updateRandomnessUI();
 updateSavedCount();
+updateQuotaUI();
 bindEvents();
