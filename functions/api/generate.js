@@ -152,6 +152,30 @@ function buildMessages(input) {
 function extractTextFromAiResult(result) {
   if (!result) return '';
   if (typeof result === 'string') return result;
+  if (typeof result.output_text === 'string' && result.output_text.trim()) {
+    return result.output_text;
+  }
+  // OpenAI Responses API shape (used by @cf/openai/gpt-oss-120b on Cloudflare Workers AI)
+  if (Array.isArray(result.output)) {
+    const messageItems = result.output.filter(
+      (item) => item && (item.type === 'message' || Array.isArray(item.content))
+    );
+    const texts = [];
+    for (const item of messageItems) {
+      if (typeof item.content === 'string') {
+        texts.push(item.content);
+      } else if (Array.isArray(item.content)) {
+        for (const part of item.content) {
+          if (part && typeof part.text === 'string') {
+            texts.push(part.text);
+          } else if (part && typeof part.output_text === 'string') {
+            texts.push(part.output_text);
+          }
+        }
+      }
+    }
+    if (texts.length > 0) return texts.join('\n');
+  }
   if (typeof result.response === 'string') return result.response;
   if (result.response && typeof result.response === 'object') {
     return JSON.stringify(result.response);
@@ -186,12 +210,17 @@ function parseJsonSafely(rawText) {
 }
 
 async function runCloudflareAi(env, model, messages, temperature) {
+  const aiPayload = {
+    messages,
+    temperature,
+    max_tokens: 4096,
+  };
+  if (model.includes('gpt-oss')) {
+    aiPayload.reasoning_effort = 'low';
+  }
+
   if (env && env.AI && typeof env.AI.run === 'function') {
-    return await env.AI.run(model, {
-      messages,
-      temperature,
-      max_tokens: 2600,
-    });
+    return await env.AI.run(model, aiPayload);
   }
 
   if (env && env.CF_ACCOUNT_ID && env.CF_API_TOKEN) {
@@ -202,11 +231,7 @@ async function runCloudflareAi(env, model, messages, temperature) {
         Authorization: `Bearer ${env.CF_API_TOKEN}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({
-        messages,
-        temperature,
-        max_tokens: 2600,
-      }),
+      body: JSON.stringify(aiPayload),
     });
 
     if (!resp.ok) {

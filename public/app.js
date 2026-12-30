@@ -294,21 +294,38 @@ async function generateItinerary({ reroll = false, rerollIndex = -1 } = {}) {
 
   try {
     let data = null;
+    let resp = null;
     try {
-      const resp = await fetch('/api/generate', {
+      resp = await fetch('/api/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const json = await resp.json();
-      if (!resp.ok) {
-        throw new Error(json.error || `伺服器回應錯誤 (${resp.status})`);
-      }
-      data = json;
-    } catch (fetchErr) {
-      // If /api/generate is unreachable (e.g., opened as static file), fall back gracefully
-      console.warn('API unavailable, using local demo engine:', fetchErr);
+    } catch (networkErr) {
+      // Only fall back to local demo when /api/generate itself is unreachable (e.g., opened as local static file)
+      console.warn('API unreachable, using local demo engine:', networkErr);
       data = { mode: 'demo_required' };
+    }
+
+    if (resp) {
+      let json = null;
+      try {
+        json = await resp.json();
+      } catch {
+        // Non-JSON response (e.g., 404 on static hosting without Pages Functions)
+        if (resp.status === 404 || resp.status === 405) {
+          data = { mode: 'demo_required' };
+        } else {
+          throw new Error(`伺服器回應異常 (${resp.status})`);
+        }
+      }
+
+      if (json) {
+        if (!resp.ok) {
+          throw new Error(json.error || `Cloudflare AI 錯誤 (${resp.status})`);
+        }
+        data = json;
+      }
     }
 
     if (!data || data.mode === 'demo_required') {
