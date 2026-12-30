@@ -614,31 +614,39 @@ function toggleSavedDrawer(open) {
 }
 
 // AI Daily Quota Tracker (resets daily at 00:00 UTC = 08:00 Hong Kong Time)
+let memoryQuota = null;
+
 function getUtcDayKey() {
   return new Date().toISOString().slice(0, 10);
 }
 
 function getQuotaState() {
   const todayUtc = getUtcDayKey();
+  if (memoryQuota && memoryQuota.utcDay === todayUtc) {
+    return { ...memoryQuota };
+  }
   try {
     const raw = localStorage.getItem(QUOTA_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && parsed.utcDay === todayUtc) {
-        return {
+        memoryQuota = {
           utcDay: todayUtc,
           usedNeurons: Math.max(0, Number(parsed.usedNeurons) || 0),
           usedCalls: Math.max(0, Number(parsed.usedCalls) || 0),
         };
+        return { ...memoryQuota };
       }
     }
   } catch {
-    // ignore storage errors
+    // ignore storage errors (e.g., Safari Private Browsing)
   }
-  return { utcDay: todayUtc, usedNeurons: 0, usedCalls: 0 };
+  memoryQuota = { utcDay: todayUtc, usedNeurons: 0, usedCalls: 0 };
+  return { ...memoryQuota };
 }
 
 function saveQuotaState(quota) {
+  memoryQuota = { ...quota };
   try {
     localStorage.setItem(QUOTA_STORAGE_KEY, JSON.stringify(quota));
   } catch {
@@ -676,8 +684,7 @@ function updateQuotaUI() {
   el.quotaFill.style.width = `${pct}%`;
   el.quotaBox.classList.toggle('low', pct <= 20);
 
-  const usedPart = quota.usedCalls > 0 ? `本機今日已用 ${quota.usedCalls} 次 · ` : '';
-  el.quotaMeta.textContent = `${usedPart}免費 10,000 Neurons／日推算（香港時間 08:00 重置）`;
+  el.quotaMeta.textContent = `今日已用 ${quota.usedCalls} 次 · 剩約 ${remainingNeurons.toLocaleString()} / 10,000 Neurons（08:00 重置）`;
 }
 
 // Event Bindings
