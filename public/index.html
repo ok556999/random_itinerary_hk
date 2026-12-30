@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>隨機行程｜香港 18 區 AI 即興行程規劃</title>
+  <meta name="description" content="設定香港地區、日期時間、風格與隨機程度，由 Cloudflare Workers AI（gpt-oss-120b）即時規劃順路時間軸、附營業時間與 Google Maps 完整路線導航。" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2317594A'/%3E%3Ctext x='50%25' y='55%25' dominant-baseline='middle' text-anchor='middle' fill='%23ffffff' font-family='sans-serif' font-weight='700' font-size='28'%3EHK%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;600;700&family=Outfit:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">HK</span>
+        <div>
+          <h1 class="brand-title">隨機行程</h1>
+          <p class="brand-subtitle">香港 18 區 AI 即興漫遊策劃</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button type="button" id="btn-open-saved" class="btn-ghost" aria-label="查看已收藏行程">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>
+          </svg>
+          <span>已收藏</span>
+          <span id="saved-count" class="count-badge">0</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Left Column: Planner Form -->
+    <section class="planner-panel" aria-label="行程條件設定">
+      <form id="planner-form" novalidate>
+        <!-- 1. Location -->
+        <div class="form-block">
+          <div class="block-header">
+            <label for="district-select" class="block-label">01・出發地區（香港 18 區）</label>
+          </div>
+          <div class="quick-random-row" role="group" aria-label="快速隨機地區">
+            <button type="button" class="chip-random active" data-district="random_all">全港隨機</button>
+            <button type="button" class="chip-random" data-district="random_hk_island">港島隨機</button>
+            <button type="button" class="chip-random" data-district="random_kowloon">九龍隨機</button>
+            <button type="button" class="chip-random" data-district="random_new_territories">新界隨機</button>
+          </div>
+          <select id="district-select" name="district" class="field-select" aria-label="選擇香港地區">
+            <optgroup label="隨機地區">
+              <option value="random_all" selected>全港 18 區隨機抽選</option>
+              <option value="random_hk_island">香港島（4 區隨機）</option>
+              <option value="random_kowloon">九龍（5 區隨機）</option>
+              <option value="random_new_territories">新界（9 區隨機）</option>
+            </optgroup>
+            <!-- Populated dynamically with all 18 HK districts -->
+          </select>
+        </div>
+
+        <!-- 2. Date & Time -->
+        <div class="form-block">
+          <div class="block-header">
+            <span class="block-label">02・日期與行程時間</span>
+            <span id="duration-summary" class="helper-pill">計算中...</span>
+          </div>
+          <div class="date-row">
+            <div class="field-group">
+              <label for="date-input" class="field-mini-label">出發日期</label>
+              <input type="date" id="date-input" name="date" class="field-input" required />
+            </div>
+            <div class="weekday-box" id="weekday-display" aria-live="polite">星期六</div>
+          </div>
+          <div class="time-row">
+            <div class="field-group">
+              <label for="start-time" class="field-mini-label">開始時間</label>
+              <input type="time" id="start-time" name="startTime" class="field-input" value="11:00" required />
+            </div>
+            <span class="time-arrow" aria-hidden="true">→</span>
+            <div class="field-group">
+              <label for="end-time" class="field-mini-label">結束時間</label>
+              <input type="time" id="end-time" name="endTime" class="field-input" value="18:30" required />
+            </div>
+          </div>
+          <p id="time-error" class="field-error" hidden>結束時間需比開始時間至少晚 1.5 小時。</p>
+        </div>
+
+        <!-- 3. Style / Vibe -->
+        <div class="form-block">
+          <div class="block-header">
+            <span class="block-label">03・行程風格（可選 1–2 項）</span>
+          </div>
+          <div id="style-grid" class="style-grid" role="group" aria-label="行程風格選擇">
+            <!-- Populated by app.js -->
+          </div>
+          <input
+            type="text"
+            id="custom-note"
+            name="customNote"
+            class="field-input note-input"
+            maxlength="80"
+            placeholder="額外要求（可留空，例如：想歎手沖啡、唔想行太多樓梯）"
+          />
+        </div>
+
+        <!-- 4. Randomness & Surprise -->
+        <div class="form-block">
+          <div class="block-header">
+            <label for="randomness-slider" class="block-label">04・隨機程度與驚喜元素</label>
+            <span id="randomness-badge" class="level-tag">Lv.3 平衡探索</span>
+          </div>
+          <input
+            type="range"
+            id="randomness-slider"
+            name="randomness"
+            min="1"
+            max="5"
+            step="1"
+            value="3"
+            class="range-slider"
+          />
+          <div class="range-ticks" aria-hidden="true">
+            <span>穩陣</span>
+            <span>微調</span>
+            <span>平衡</span>
+            <span>隱世</span>
+            <span>冒險</span>
+          </div>
+          <p id="randomness-desc" class="range-desc">熱門與隱世各半，兼顧順路與新鮮感</p>
+
+          <label class="toggle-row" for="surprise-toggle">
+            <div class="toggle-copy">
+              <span class="toggle-title">符合條件中帶驚喜（盲盒站點）</span>
+              <span class="toggle-sub">穿插 1 個意想不到但順路的隱藏亮點，點擊才揭曉</span>
+            </div>
+            <input type="checkbox" id="surprise-toggle" class="toggle-input" checked />
+            <span class="toggle-switch" aria-hidden="true"></span>
+          </label>
+        </div>
+
+        <!-- 5. AI Model Selection (Cloudflare Workers AI) -->
+        <div class="form-block form-block-compact">
+          <label for="model-select" class="field-mini-label">Cloudflare Workers AI 模型</label>
+          <select id="model-select" name="model" class="field-select field-select-sm">
+            <!-- Populated by app.js -->
+          </select>
+        </div>
+
+        <button type="submit" id="btn-generate" class="btn-primary">
+          <span class="btn-primary-text">開始抽隨機行程</span>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="16 3 21 3 21 8"/>
+            <line x1="4" y1="20" x2="21" y2="3"/>
+            <polyline points="21 16 21 21 16 21"/>
+            <line x1="15" y1="15" x2="21" y2="21"/>
+            <line x1="4" y1="4" x2="9" y2="9"/>
+          </svg>
+        </button>
+      </form>
+    </section>
+
+    <!-- Right Column: Result Canvas -->
+    <section class="result-canvas" aria-label="AI 行程時間軸結果" aria-live="polite">
+      <!-- Empty Welcome State -->
+      <div id="empty-state" class="empty-state">
+        <div class="empty-emblem" aria-hidden="true">
+          <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"/>
+            <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>
+          </svg>
+        </div>
+        <h2 class="empty-title">唔知今日去邊好？交俾 AI 即興決定</h2>
+        <p class="empty-copy">
+          揀好香港地區、時間同心情風格，系統會按時間順序排好景點與餐廳（連開門／關門時間），並一鍵匯出至 Google Maps 路線導航。
+        </p>
+        <div class="empty-highlights">
+          <div class="highlight-item">
+            <strong>18 區全覆蓋</strong>
+            <span>指定一區或交俾系統隨機抽選</span>
+          </div>
+          <div class="highlight-item">
+            <strong>條件內驚喜</strong>
+            <span>盲盒隱藏站點，點擊揭曉彩蛋</span>
+          </div>
+          <div class="highlight-item">
+            <strong>Google Maps 串連</strong>
+            <span>完整多站路線 + 站間港鐵巴士導航</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Loading State -->
+      <div id="loading-state" class="loading-state" hidden>
+        <div class="spinner" aria-hidden="true"></div>
+        <h2 id="loading-title" class="loading-title">正在為你構思專屬行程…</h2>
+        <p id="loading-sub" class="loading-sub">核對順路度、營業時間同發掘隱藏驚喜站點</p>
+      </div>
+
+      <!-- Error State -->
+      <div id="error-state" class="error-state" hidden>
+        <h2 class="error-title">生成行程時遇到少少問題</h2>
+        <p id="error-message" class="error-message"></p>
+        <button type="button" id="btn-error-retry" class="btn-secondary">再試一次</button>
+      </div>
+
+      <!-- Itinerary Result View -->
+      <article id="result-view" class="result-view" hidden>
+        <header class="result-header">
+          <div class="result-meta-row">
+            <span id="result-district-badge" class="meta-district">深水埗區</span>
+            <span id="result-date-badge" class="meta-date">2026-12-30（星期三）11:00–18:30</span>
+            <span id="result-engine-badge" class="meta-engine">Cloudflare AI</span>
+          </div>
+          <h2 id="result-title" class="result-title">行程標題</h2>
+          <p id="result-summary" class="result-summary">行程簡介</p>
+
+          <div class="result-toolbar">
+            <a id="btn-full-route" href="#" target="_blank" rel="noopener noreferrer" class="btn-map-main">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="3 11 22 2 13 21 11 13 3 11"/>
+              </svg>
+              <span>Google Maps 完整路線</span>
+            </a>
+            <button type="button" id="btn-reroll-all" class="btn-secondary">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="23 4 23 10 17 10"/>
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+              </svg>
+              <span>再抽一次</span>
+            </button>
+            <button type="button" id="btn-copy-text" class="btn-outline">複製文字</button>
+            <button type="button" id="btn-save-trip" class="btn-outline">收藏行程</button>
+          </div>
+        </header>
+
+        <div id="timeline-container" class="timeline" aria-label="行程時間軸">
+          <!-- Timeline cards rendered by app.js -->
+        </div>
+
+        <footer class="result-footer-note">
+          <p>提示：香港小店營業時間偶有臨時改動，出發前建議點擊各站「Google Maps 查看」核實當日最新狀態。</p>
+        </footer>
+      </article>
+    </section>
+  </main>
+
+  <!-- Saved Trips Drawer -->
+  <div id="saved-drawer-backdrop" class="drawer-backdrop" hidden></div>
+  <aside id="saved-drawer" class="saved-drawer" aria-label="已收藏的隨機行程" hidden>
+    <div class="drawer-header">
+      <h2>已收藏行程</h2>
+      <button type="button" id="btn-close-saved" class="btn-icon" aria-label="關閉">✕</button>
+    </div>
+    <div id="saved-list" class="saved-list"></div>
+  </aside>
+
+  <!-- Toast notification -->
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
