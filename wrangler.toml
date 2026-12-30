@@ -1,3 +1,4 @@
+# GitHub Repo: random_itinerary_hk (Cloudflare Pages 專案名不支援底線，故使用連字號)
 name = "random-itinerary-hk"
 compatibility_date = "2026-12-01"
 pages_build_output_dir = "public"
